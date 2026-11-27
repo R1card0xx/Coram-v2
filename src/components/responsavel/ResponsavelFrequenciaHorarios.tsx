@@ -40,7 +40,7 @@ export const ResponsavelFrequenciaHorarios: React.FC<ResponsavelFrequenciaHorari
   };
 
   return (
-    <div className="space-y-6 pb-24 pt-4 px-4 max-w-md mx-auto">
+    <div className="w-full max-w-3xl lg:max-w-4xl mx-auto space-y-6 pb-24 lg:pb-32 pt-5 md:pt-7 px-4 sm:px-6 md:px-8 lg:px-10">
       {/* Back button */}
       <button
         onClick={onBack}

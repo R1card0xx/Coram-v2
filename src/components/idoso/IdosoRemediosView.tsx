@@ -1,7 +1,13 @@
 import React, { useState } from 'react';
-import { Volume2, HelpCircle } from 'lucide-react';
+import { Volume2, HelpCircle, Clock } from 'lucide-react';
 import { Medication } from '../../types';
 import { audioService } from '../../services/audio';
+import {
+  filterMedicationsByShift,
+  getMedicationStripeLabel,
+  sanitizeMedicationStripe,
+} from '../../utils/rules';
+import { MedicationVisualTag } from '../common/MedicationVisualTag';
 
 interface IdosoRemediosViewProps {
   medications: Medication[];
@@ -15,14 +21,11 @@ export const IdosoRemediosView: React.FC<IdosoRemediosViewProps> = ({
   const [filterShift, setFilterShift] = useState<'todos' | 'manha' | 'tarde' | 'noite'>('todos');
   const [currentlySpeakingId, setCurrentlySpeakingId] = useState<string | null>(null);
 
-  const manhaCount = medications.filter((m) => m.shift === 'manha').length;
-  const tardeCount = medications.filter((m) => m.shift === 'tarde').length;
-  const noiteCount = medications.filter((m) => m.shift === 'noite').length;
+  const manhaCount = filterMedicationsByShift(medications, 'manha').length;
+  const tardeCount = filterMedicationsByShift(medications, 'tarde').length;
+  const noiteCount = filterMedicationsByShift(medications, 'noite').length;
 
-  const filteredMeds = medications.filter((m) => {
-    if (filterShift === 'todos') return true;
-    return m.shift === filterShift;
-  });
+  const filteredMeds = filterMedicationsByShift(medications, filterShift);
 
   const handleSpeakMedication = (med: Medication) => {
     setCurrentlySpeakingId(med.id);
@@ -38,7 +41,7 @@ export const IdosoRemediosView: React.FC<IdosoRemediosViewProps> = ({
   };
 
   return (
-    <div className="space-y-5 pb-24 pt-3 px-4">
+    <div className="w-full md:max-w-5xl lg:max-w-6xl xl:max-w-7xl mx-auto space-y-5 pb-24 lg:pb-32 pt-4 sm:pt-5 md:pt-6 px-4 sm:px-6 md:px-8 lg:px-10">
       {/* Header */}
       <div>
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gray-100 text-gray-700 text-xs font-bold mb-2">
@@ -101,7 +104,13 @@ export const IdosoRemediosView: React.FC<IdosoRemediosViewProps> = ({
       </div>
 
       {/* Medication Cards List */}
-      <div className="space-y-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-5">
+        {filteredMeds.length === 0 && (
+          <div className="md:col-span-2 rounded-3xl border border-dashed border-gray-300 bg-white p-6 text-center text-xs text-gray-500">
+            Nenhum medicamento cadastrado para este período.
+          </div>
+        )}
+
         {filteredMeds.map((med) => {
           const isSpeaking = currentlySpeakingId === med.id;
 
@@ -110,30 +119,11 @@ export const IdosoRemediosView: React.FC<IdosoRemediosViewProps> = ({
               key={med.id}
               className="rounded-3xl border border-gray-200 bg-white overflow-hidden shadow-xs"
             >
-              {/* Card top banner with color & symbol */}
-              <div
-                className="px-4 py-2.5 flex items-center justify-between"
-                style={{ backgroundColor: `${med.visualColor.hex}15` }}
-              >
-                <div className="flex items-center gap-2">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-black text-white text-xs font-black">
-                    {med.visualSymbol.symbol}
-                  </span>
-                  <div>
-                    <span className="text-[10px] uppercase font-bold text-gray-500 block leading-none">
-                      ETIQUETA DE COR
-                    </span>
-                    <span
-                      className="text-xs font-extrabold"
-                      style={{ color: med.visualColor.hex }}
-                    >
-                      {med.visualColor.name} • {med.visualSymbol.label}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="px-3 py-1 rounded-full bg-white font-black text-xs text-gray-800 border border-gray-200">
-                  {med.scheduleTimes[0]}
+              {/* Card top header with schedule time */}
+              <div className="px-4 py-3 flex items-center justify-between gap-2 bg-gray-50 border-b border-gray-100">
+                <div className="flex items-center gap-1.5 text-[#112A24] font-extrabold text-sm">
+                  <Clock className="h-4 w-4 text-[#175246] shrink-0" />
+                  <span>{med.scheduleTimes[0] || '08:00'}</span>
                 </div>
               </div>
 
@@ -151,6 +141,16 @@ export const IdosoRemediosView: React.FC<IdosoRemediosViewProps> = ({
                   </span>
                 </div>
 
+                {/* Unified Visual Identification Tag */}
+                <div>
+                  <MedicationVisualTag
+                    visualColor={med.visualColor}
+                    visualSymbol={med.visualSymbol}
+                    size="idoso"
+                    testId="idoso-remedios-visual-tag"
+                  />
+                </div>
+
                 <div>
                   <h3 className="text-xl font-black text-[#112A24]">
                     {med.name}
@@ -158,6 +158,21 @@ export const IdosoRemediosView: React.FC<IdosoRemediosViewProps> = ({
                   <p className="text-xs font-bold text-emerald-800 mt-0.5">
                     {med.scheduleTimes[0]} ({med.doseInstructions})
                   </p>
+                  {(() => {
+                    const stripe = sanitizeMedicationStripe(med.stripeClassification);
+                    if (stripe === 'sem-tarja') return null;
+                    return (
+                      <p className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-gray-500">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-xs shrink-0 ${
+                            stripe === 'tarja-preta' ? 'bg-neutral-900' : 'bg-red-600'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>Embalagem: {getMedicationStripeLabel(stripe)}</span>
+                      </p>
+                    );
+                  })()}
                 </div>
 
                 {med.purposeDescription && (

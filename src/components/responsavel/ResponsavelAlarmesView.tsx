@@ -1,49 +1,79 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Bell, Volume2, CheckCircle2, Clock, Check } from 'lucide-react';
-import { Medication, Patient } from '../../types';
+import { ArrowLeft, Bell, Volume2, CheckCircle2, Clock } from 'lucide-react';
+import { AlarmPreferences, DoseRecord, Medication, Patient } from '../../types';
 import { audioService } from '../../services/audio';
+import { MedicationVisualTag } from '../common/MedicationVisualTag';
 
 interface ResponsavelAlarmesViewProps {
-  patient: Patient;
+  patient: Patient | null;
   medications: Medication[];
+  records: DoseRecord[];
+  alarmPrefs: AlarmPreferences;
+  onToggleMedicationActive: (medId: string) => void;
+  onUpdateAlarmPrefs: (prefs: AlarmPreferences) => void;
   onEditMedication: (med: Medication) => void;
+  onOpenPacientes: () => void;
   onBack: () => void;
 }
 
 export const ResponsavelAlarmesView: React.FC<ResponsavelAlarmesViewProps> = ({
   patient,
   medications,
+  records,
+  alarmPrefs,
+  onToggleMedicationActive,
+  onUpdateAlarmPrefs,
   onEditMedication,
+  onOpenPacientes,
   onBack,
 }) => {
-  const [soundEnabled, setSoundEnabled] = useState(true);
-  const [vibrationEnabled, setVibrationEnabled] = useState(true);
-  const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [toggles, setToggles] = useState<Record<string, boolean>>({
-    '0': true,
-    '1': true,
-    '2': true,
-    '3': true,
-  });
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
 
-  const handleToggle = (key: string) => {
-    setToggles({ ...toggles, [key]: !toggles[key] });
-  };
+  if (!patient) {
+    return (
+      <div className="w-full md:max-w-5xl lg:max-w-6xl xl:max-w-7xl mx-auto space-y-6 pb-24 lg:pb-32 pt-5 md:pt-7 px-4 sm:px-6 md:px-8 lg:px-10">
+        <button
+          onClick={onBack}
+          className="flex items-center gap-2 text-[#112A24] text-sm font-semibold hover:opacity-80 cursor-pointer"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Voltar</span>
+        </button>
+
+        <div className="rounded-3xl border border-dashed border-gray-300 bg-white p-6 text-center space-y-3">
+          <h1 className="text-xl font-black text-[#112A24]">Nenhuma pessoa selecionada</h1>
+          <p className="text-xs text-gray-500">
+            Cadastre primeiro uma pessoa acompanhada para configurar alarmes e avisos sonoros.
+          </p>
+          <button
+            onClick={onOpenPacientes}
+            className="w-full py-3.5 rounded-2xl bg-[#175246] text-white font-black text-sm cursor-pointer"
+          >
+            Cadastrar pessoa acompanhada
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const handlePlayAudioSample = () => {
     setIsPlayingAudio(true);
+    const sampleMed = medications[0];
+    const sampleTime = sampleMed?.scheduleTimes[0] || '08:00';
+    const sampleName = sampleMed?.name || 'seu medicamento';
+    const sampleInstructions = sampleMed?.doseInstructions || 'conforme orientação da receita';
+
     audioService.playReminderChime();
     setTimeout(() => {
       audioService.speak(
-        `Atenção. Dona ${patient.name}, está na hora do seu remédio das 08:00! Losartana Potássica. Tomar 1 comprimido com água.`,
+        `Atenção. ${patient.name}, está na hora do seu remédio das ${sampleTime}! ${sampleName}. ${sampleInstructions}.`,
         () => setIsPlayingAudio(false)
       );
     }, 400);
   };
 
   return (
-    <div className="space-y-6 pb-24 pt-4 px-4 max-w-md mx-auto">
+    <div className="w-full md:max-w-5xl lg:max-w-6xl xl:max-w-7xl mx-auto space-y-6 pb-24 lg:pb-32 pt-5 md:pt-7 px-4 sm:px-6 md:px-8 lg:px-10">
       {/* Back button */}
       <button
         onClick={onBack}
@@ -64,9 +94,18 @@ export const ResponsavelAlarmesView: React.FC<ResponsavelAlarmesViewProps> = ({
       </div>
 
       {/* Lembretes salvos */}
-      <div className="space-y-4">
-        {medications.map((med, idx) => {
-          const isEnabled = toggles[idx.toString()] !== false;
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {medications.length === 0 && (
+          <div className="md:col-span-2 rounded-3xl border border-dashed border-gray-300 bg-white p-5 text-center text-xs text-gray-500">
+            Nenhum medicamento com lembrete cadastrado para {patient.name} ainda.
+          </div>
+        )}
+
+        {medications.map((med) => {
+          const isEnabled = med.active;
+          const confirmedRec = records.find(
+            (r) => r.medicationId === med.id && r.status === 'confirmed'
+          );
 
           return (
             <div
@@ -83,7 +122,8 @@ export const ResponsavelAlarmesView: React.FC<ResponsavelAlarmesViewProps> = ({
 
                 {/* Toggle switch */}
                 <button
-                  onClick={() => handleToggle(idx.toString())}
+                  onClick={() => onToggleMedicationActive(med.id)}
+                  aria-label={`Alternar lembrete de ${med.name}`}
                   className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
                     isEnabled ? 'bg-[#175246]' : 'bg-gray-300'
                   }`}
@@ -112,21 +152,21 @@ export const ResponsavelAlarmesView: React.FC<ResponsavelAlarmesViewProps> = ({
                 <div>
                   <h4 className="text-sm font-black text-[#112A24]">{med.name}</h4>
                   <p className="text-xs text-gray-500">{med.category}</p>
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <span className="text-[11px] font-bold" style={{ color: med.visualColor.hex }}>
-                      ● {med.visualColor.name}
-                    </span>
-                    <span className="text-[11px] font-bold text-gray-700">
-                      {med.visualSymbol.symbol} {med.visualSymbol.label}
-                    </span>
+                  <div className="mt-1">
+                    <MedicationVisualTag
+                      visualColor={med.visualColor}
+                      visualSymbol={med.visualSymbol}
+                      size="compact"
+                      testId="resp-alarmes-visual-tag"
+                    />
                   </div>
                 </div>
               </div>
 
-              {idx === 0 ? (
+              {confirmedRec?.confirmedAt ? (
                 <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 p-2.5 rounded-xl border border-emerald-100">
                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                  <span>Confirmado às 08:05</span>
+                  <span>Confirmado às {confirmedRec.confirmedAt}</span>
                 </div>
               ) : (
                 <div className="flex items-center gap-1.5 text-xs font-bold text-gray-600 bg-gray-50 p-2.5 rounded-xl border border-gray-200">
@@ -155,18 +195,20 @@ export const ResponsavelAlarmesView: React.FC<ResponsavelAlarmesViewProps> = ({
           <div>
             <span className="text-sm font-bold text-[#112A24] block">Som do lembrete</span>
             <span className="text-xs text-gray-500">
-              {soundEnabled ? 'Ativado' : 'Silencioso'}
+              {alarmPrefs.soundEnabled ? 'Ativado' : 'Silencioso'}
             </span>
           </div>
           <button
-            onClick={() => setSoundEnabled(!soundEnabled)}
+            onClick={() =>
+              onUpdateAlarmPrefs({ ...alarmPrefs, soundEnabled: !alarmPrefs.soundEnabled })
+            }
             className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-              soundEnabled ? 'bg-[#175246]' : 'bg-gray-300'
+              alarmPrefs.soundEnabled ? 'bg-[#175246]' : 'bg-gray-300'
             }`}
           >
             <span
               className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition duration-200 ease-in-out ${
-                soundEnabled ? 'translate-x-5' : 'translate-x-0'
+                alarmPrefs.soundEnabled ? 'translate-x-5' : 'translate-x-0'
               }`}
             />
           </button>
@@ -177,18 +219,23 @@ export const ResponsavelAlarmesView: React.FC<ResponsavelAlarmesViewProps> = ({
           <div>
             <span className="text-sm font-bold text-[#112A24] block">Vibração</span>
             <span className="text-xs text-gray-500">
-              {vibrationEnabled ? 'Ativado' : 'Desativado'}
+              {alarmPrefs.vibrationEnabled ? 'Ativado' : 'Desativado'}
             </span>
           </div>
           <button
-            onClick={() => setVibrationEnabled(!vibrationEnabled)}
+            onClick={() =>
+              onUpdateAlarmPrefs({
+                ...alarmPrefs,
+                vibrationEnabled: !alarmPrefs.vibrationEnabled,
+              })
+            }
             className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-              vibrationEnabled ? 'bg-[#175246]' : 'bg-gray-300'
+              alarmPrefs.vibrationEnabled ? 'bg-[#175246]' : 'bg-gray-300'
             }`}
           >
             <span
               className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition duration-200 ease-in-out ${
-                vibrationEnabled ? 'translate-x-5' : 'translate-x-0'
+                alarmPrefs.vibrationEnabled ? 'translate-x-5' : 'translate-x-0'
               }`}
             />
           </button>
@@ -199,18 +246,20 @@ export const ResponsavelAlarmesView: React.FC<ResponsavelAlarmesViewProps> = ({
           <div>
             <span className="text-sm font-bold text-[#112A24] block">Mensagem de voz</span>
             <span className="text-xs text-emerald-700 font-semibold">
-              Ativado • demonstrativo
+              {alarmPrefs.voiceEnabled ? 'Ativado' : 'Desativado'}
             </span>
           </div>
           <button
-            onClick={() => setVoiceEnabled(!voiceEnabled)}
+            onClick={() =>
+              onUpdateAlarmPrefs({ ...alarmPrefs, voiceEnabled: !alarmPrefs.voiceEnabled })
+            }
             className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-              voiceEnabled ? 'bg-[#175246]' : 'bg-gray-300'
+              alarmPrefs.voiceEnabled ? 'bg-[#175246]' : 'bg-gray-300'
             }`}
           >
             <span
               className={`inline-block h-6 w-6 transform rounded-full bg-white shadow transition duration-200 ease-in-out ${
-                voiceEnabled ? 'translate-x-5' : 'translate-x-0'
+                alarmPrefs.voiceEnabled ? 'translate-x-5' : 'translate-x-0'
               }`}
             />
           </button>

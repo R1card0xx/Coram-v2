@@ -1,6 +1,9 @@
 import React from 'react';
 import { Volume2, ShieldCheck, Check, Clock, Phone } from 'lucide-react';
 import { Medication, Patient, DoseRecord } from '../../types';
+import { useCurrentTime } from '../../hooks/useCurrentTime';
+import { classifyDayPeriod, getDayPeriodLabel } from '../../utils/rules';
+import { MedicationVisualTag } from '../common/MedicationVisualTag';
 
 interface IdosoRotinaViewProps {
   patient: Patient;
@@ -27,17 +30,27 @@ export const IdosoRotinaView: React.FC<IdosoRotinaViewProps> = ({
     { day: 'DOM', num: 28, isToday: false },
   ];
 
-  const confirmedCount = records.filter((r) => r.status === 'confirmed').length;
+  const confirmedMedIds = new Set(
+    records.filter((r) => r.status === 'confirmed').map((r) => r.medicationId)
+  );
+  const confirmedCount = confirmedMedIds.size;
   const totalCount = medications.length;
-  const percentage = Math.round((confirmedCount / (totalCount || 1)) * 100);
+  const percentage = totalCount === 0 ? 0 : Math.min(100, Math.round((confirmedCount / totalCount) * 100));
+  const firstPendingMed = medications.find((m) => !confirmedMedIds.has(m.id));
+  const now = useCurrentTime();
+  const caregiverFirstName = (patient.caregiverName || 'seu cuidador').split(' ')[0];
 
   return (
-    <div className="space-y-5 pb-24 pt-3 px-4">
+    <div className="w-full md:max-w-4xl lg:max-w-5xl mx-auto space-y-5 pb-24 lg:pb-32 pt-4 sm:pt-5 md:pt-6 px-4 sm:px-6 md:px-8 lg:px-10">
       {/* Header */}
       <div>
         <div className="flex items-center justify-between mb-1">
           <span className="text-xs font-bold text-gray-500">
-            Quarta-feira, 24 de Outubro
+            {now.toLocaleDateString('pt-BR', {
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+            })}
           </span>
           <span className="flex items-center gap-1 text-[11px] font-bold text-[#175246] bg-[#EAF3F0] px-2.5 py-0.5 rounded-full">
             <Volume2 className="h-3 w-3" />
@@ -48,23 +61,23 @@ export const IdosoRotinaView: React.FC<IdosoRotinaViewProps> = ({
           Sua Rotina de Hoje
         </h1>
         <p className="mt-1 text-sm text-gray-600 font-normal leading-relaxed">
-          Olá, Dona {patient.name}! Vamos conferir seus cuidados com calma e carinho.
+          Olá, {patient.name}! Vamos conferir seus cuidados com calma e carinho.
         </p>
       </div>
 
       {/* Week Calendar Strip */}
-      <div className="flex items-center justify-between gap-1 bg-white p-2 rounded-2xl border border-gray-200 shadow-xs">
+      <div className="flex items-stretch justify-between gap-1 bg-white p-2 rounded-2xl border border-gray-200 shadow-xs overflow-x-auto">
         {days.map((item, idx) => (
           <div
             key={idx}
-            className={`flex flex-col items-center justify-center flex-1 py-2 rounded-xl text-center transition-all ${
+            className={`flex flex-col items-center justify-center flex-1 min-w-[44px] py-2 px-1 rounded-xl text-center transition-all ${
               item.isToday
                 ? 'bg-[#175246] text-white font-black shadow-xs'
                 : 'text-gray-600 hover:bg-gray-50'
             }`}
           >
-            <span className="text-[10px] font-bold uppercase">{item.day}</span>
-            <span className="text-sm font-black mt-0.5">{item.num}</span>
+            <span className="text-[10px] font-bold uppercase leading-tight">{item.day}</span>
+            <span className="text-sm font-black mt-0.5 leading-tight">{item.num}</span>
             {item.isToday && <span className="h-1 w-1 bg-emerald-300 rounded-full mt-0.5" />}
           </div>
         ))}
@@ -79,7 +92,11 @@ export const IdosoRotinaView: React.FC<IdosoRotinaViewProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-black text-[#112A24]">
-                {percentage >= 50 ? 'Metade do dia concluída!' : 'Seus cuidados de hoje'}
+                {totalCount > 0 && percentage === 100
+                  ? 'Todos os cuidados concluídos!'
+                  : percentage >= 50
+                  ? 'Metade do dia concluída!'
+                  : 'Seus cuidados de hoje'}
               </h3>
               <p className="text-xs text-gray-600 mt-0.5">
                 {confirmedCount} de {totalCount} remédios tomados hoje
@@ -104,7 +121,7 @@ export const IdosoRotinaView: React.FC<IdosoRotinaViewProps> = ({
         <div>
           <h4 className="text-xs font-black text-[#175246]">Tudo sob cuidado</h4>
           <p className="text-xs text-gray-600 mt-0.5">
-            Seus horários estão sendo acompanhados em tempo real pela sua cuidadora {patient.caregiverName.split(' ')[0]}.
+            Seus horários estão acompanhados por {caregiverFirstName}.
           </p>
         </div>
       </div>
@@ -118,10 +135,18 @@ export const IdosoRotinaView: React.FC<IdosoRotinaViewProps> = ({
           <span className="text-xs font-bold text-gray-500">{totalCount} doses hoje</span>
         </div>
 
-        {medications.map((med, index) => {
-          const record = records.find((r) => r.medicationId === med.id);
-          const isConfirmed = record?.status === 'confirmed';
-          const isNext = !isConfirmed && index === 2; // Vitamina D3 as next demo
+        {medications.length === 0 && (
+          <div className="rounded-2xl border border-dashed border-gray-300 bg-white p-5 text-center text-xs text-gray-500">
+            Nenhum medicamento cadastrado para hoje.
+          </div>
+        )}
+
+        {medications.map((med) => {
+          const record = records.find(
+            (r) => r.medicationId === med.id && r.status === 'confirmed'
+          );
+          const isConfirmed = Boolean(record);
+          const isNext = !isConfirmed && firstPendingMed?.id === med.id;
 
           return (
             <div
@@ -133,30 +158,36 @@ export const IdosoRotinaView: React.FC<IdosoRotinaViewProps> = ({
               }`}
             >
               {/* Header of dose card */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-black text-white text-xs font-black">
-                    {med.visualSymbol.symbol}
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <span className="text-sm font-black text-[#112A24] block">
+                    {med.scheduleTimes[0]} • {med.usageNote || getDayPeriodLabel(classifyDayPeriod(med.scheduleTimes[0] || '08:00'))}
                   </span>
-                  <div>
-                    <span className="text-sm font-black text-[#112A24]">
-                      {med.scheduleTimes[0]} • {med.usageNote || (med.shift === 'manha' ? 'Manhã' : med.shift === 'tarde' ? 'Tarde' : 'Noite')}
-                    </span>
-                    <h3 className="text-base font-bold text-gray-800">
-                      {med.name}
-                    </h3>
-                  </div>
+                  <h3 className="text-base font-bold text-gray-800 break-words mt-0.5">
+                    {med.name}
+                  </h3>
                 </div>
 
                 {isConfirmed && (
-                  <span className="flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
-                    <Check className="h-3.5 w-3.5" />
-                    Tomado ({record?.confirmedAt || '07:05'})
+                  <span className="flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 shrink-0">
+                    <Check className="h-3.5 w-3.5 shrink-0" />
+                    Tomado ({record?.confirmedAt || '--:--'})
                   </span>
                 )}
               </div>
 
-              <p className="text-xs text-gray-600 mt-1 pl-8">
+              {!isNext && (
+                <div className="mt-2">
+                  <MedicationVisualTag
+                    visualColor={med.visualColor}
+                    visualSymbol={med.visualSymbol}
+                    size="idoso-sm"
+                    testId="idoso-rotina-visual-tag"
+                  />
+                </div>
+              )}
+
+              <p className="text-xs text-gray-600 mt-1.5 break-words">
                 {med.doseInstructions}
               </p>
 
@@ -168,18 +199,26 @@ export const IdosoRotinaView: React.FC<IdosoRotinaViewProps> = ({
                       <Clock className="h-3.5 w-3.5 text-amber-700" />
                       PRÓXIMO REMÉDIO
                     </span>
-                    <span className="bg-amber-100 px-2 py-0.5 rounded-md">Faltam 4 horas</span>
+                    <span className="bg-amber-100 px-2 py-0.5 rounded-md">
+                      {med.scheduleTimes[0]}
+                    </span>
                   </div>
 
                   <div className="flex items-center gap-3 bg-gray-50 p-2.5 rounded-xl border border-gray-100">
                     <img
                       src={med.packagePhotoUrl}
                       alt={med.name}
-                      className="h-14 w-16 rounded-lg object-cover border"
+                      className="h-14 w-16 rounded-lg object-cover border shrink-0"
                     />
-                    <div className="text-xs text-gray-700">
-                      <p className="font-bold">{med.name}</p>
-                      <p className="text-gray-500">1 cápsula logo após o almoço</p>
+                    <div className="text-xs text-gray-700 space-y-1 min-w-0 flex-1">
+                      <MedicationVisualTag
+                        visualColor={med.visualColor}
+                        visualSymbol={med.visualSymbol}
+                        size="idoso-sm"
+                        testId="idoso-rotina-visual-tag"
+                      />
+                      <p className="font-bold break-words">{med.name}</p>
+                      <p className="text-gray-500 break-words">{med.doseInstructions}</p>
                     </div>
                   </div>
 

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { SplashScreen } from './components/common/SplashScreen';
 import { WelcomeView } from './components/auth/WelcomeView';
 import { IdosoLoginView } from './components/auth/IdosoLoginView';
@@ -37,16 +37,25 @@ import { ResponsavelAgendaView } from './components/responsavel/ResponsavelAgend
 import { ResponsavelHistoricoView } from './components/responsavel/ResponsavelHistoricoView';
 import { ResponsavelPerfilView } from './components/responsavel/ResponsavelPerfilView';
 
-import { storageService } from './services/storage';
 import {
-  AuthSession,
-  Patient,
-  Medication,
-  DoseRecord,
-  Appointment,
-  PrescriptionRef,
+  getAccessContextFromSession,
+  storageService,
+} from './services/storage';
+import {
   AccessibilitySettings,
+  AlarmPreferences,
+  Appointment,
+  AuthSession,
+  DoseRecord,
+  GeneratedQrTokenResult,
+  Medication,
+  Patient,
+  PatientSaveInput,
+  PrescriptionRef,
+  QrTokenStatus,
 } from './types';
+import { extractQrTokenFromLocation, stripQrTokenFromUrl } from './utils/qr';
+import { classifyShift } from './utils/rules';
 
 type AuthStep =
   | 'splash'
@@ -69,30 +78,68 @@ type ResponsavelSubView =
   | 'historico'
   | 'perfil';
 
+const DEFAULT_ALARM_PREFS: AlarmPreferences = {
+  soundEnabled: true,
+  vibrationEnabled: true,
+  voiceEnabled: true,
+};
+
+const DEFAULT_ACCESSIBILITY: AccessibilitySettings = {
+  textSize: 'padrao',
+  highContrast: false,
+  showExplanations: true,
+};
+
 export default function App() {
-  // Check for test autostart query param
-  const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const urlParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
   const isAutoStart = urlParams?.get('autostart') === '1';
 
-  const [authStep, setAuthStep] = useState<AuthStep>(isAutoStart ? 'welcome' : 'splash');
-  const [session, setSession] = useState<AuthSession | null>(() => storageService.getSession());
+  const [pendingQrToken, setPendingQrToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const token = extractQrTokenFromLocation(window.location.search, window.location.hash);
+    if (token !== null) {
+      const cleaned = stripQrTokenFromUrl(window.location.href);
+      window.history.replaceState({}, document.title, cleaned);
+    }
+    return token;
+  });
+  const [isValidatingQr, setIsValidatingQr] = useState<boolean>(() => pendingQrToken !== null);
+  const [qrAuthError, setQrAuthError] = useState<string | null>(null);
 
-  // Data states
-  const [patients, setPatients] = useState<Patient[]>(() => storageService.getPatients());
-  const [activePatient, setActivePatient] = useState<Patient>(() => storageService.getActivePatient());
-  const [medications, setMedications] = useState<Medication[]>(() =>
-    storageService.getMedications(activePatient.id)
-  );
-  const [records, setRecords] = useState<DoseRecord[]>(() => storageService.getRecords(activePatient.id));
-  const [appointments, setAppointments] = useState<Appointment[]>(() =>
-    storageService.getAppointments(activePatient.id)
-  );
-  const [prescriptions, setPrescriptions] = useState<PrescriptionRef[]>(() =>
-    storageService.getPrescriptions(activePatient.id)
-  );
-  const [accessibility, setAccessibility] = useState<AccessibilitySettings>(() =>
-    storageService.getAccessibility()
-  );
+  const [session, setSession] = useState<AuthSession | null>(() => {
+    if (pendingQrToken !== null) return null;
+    return storageService.restoreSession();
+  });
+  const [authStep, setAuthStep] = useState<AuthStep>(() => {
+    if (pendingQrToken !== null) return 'idoso-login';
+    if (!isAutoStart) return 'splash';
+    return storageService.restoreSession() ? 'authenticated' : 'welcome';
+  });
+
+  // Scoped data states (always derived strictly from active authenticated AccessContext)
+  const [patients, setPatients] = useState<Patient[]>([]);
+  const [activePatient, setActivePatient] = useState<Patient | null>(null);
+  const [medications, setMedications] = useState<Medication[]>([]);
+  const [allMedications, setAllMedications] = useState<Medication[]>([]);
+  const [records, setRecords] = useState<DoseRecord[]>([]);
+  const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [prescriptions, setPrescriptions] = useState<PrescriptionRef[]>([]);
+  const [accessibility, setAccessibility] = useState<AccessibilitySettings>(() => {
+    if (authStep !== 'authenticated' || !session) {
+      return { ...DEFAULT_ACCESSIBILITY };
+    }
+    if (session.role === 'idoso' && session.patientId) {
+      return storageService.getAccessibility(session.patientId);
+    }
+    if (session.role === 'responsavel' && session.userId) {
+      return storageService.getUserAccessibility(session.userId);
+    }
+    return { ...DEFAULT_ACCESSIBILITY };
+  });
+  const [alarmPrefs, setAlarmPrefs] = useState<AlarmPreferences>(DEFAULT_ALARM_PREFS);
+  const [toastNotice, setToastNotice] = useState<string | null>(null);
+  const [responsavelNotice, setResponsavelNotice] = useState<string | null>(null);
 
   // Idoso navigation & modal states
   const [idosoTab, setIdosoTab] = useState<IdosoTab>('inicio');
@@ -108,28 +155,177 @@ export default function App() {
   const [selectedMed, setSelectedMed] = useState<Medication | null>(null);
   const [editingMed, setEditingMed] = useState<Medication | null>(null);
 
+  const clearScopedState = useCallback(() => {
+    setPatients([]);
+    setActivePatient(null);
+    setMedications([]);
+    setAllMedications([]);
+    setRecords([]);
+    setAppointments([]);
+    setPrescriptions([]);
+    setAccessibility({ ...DEFAULT_ACCESSIBILITY });
+    setAlarmPrefs(DEFAULT_ALARM_PREFS);
+    setResponsavelNotice(null);
+    setSelectedMed(null);
+    setEditingMed(null);
+    setConfirmingMed(null);
+    setConfirmedRecord(null);
+    setShowSuccessModal(false);
+    setShowAccessibilityModal(false);
+    setShowSOSModal(false);
+  }, []);
+
+  const syncPatientDetails = useCallback(
+    (currentSession: AuthSession | null, targetPatient: Patient | null) => {
+      const ctx = getAccessContextFromSession(currentSession);
+      if (!ctx || !targetPatient) {
+        setMedications([]);
+        setAllMedications([]);
+        setRecords([]);
+        setAppointments([]);
+        setPrescriptions([]);
+        setAlarmPrefs(DEFAULT_ALARM_PREFS);
+        if (currentSession?.role === 'idoso') {
+          setAccessibility({ ...DEFAULT_ACCESSIBILITY });
+        }
+        return;
+      }
+
+      try {
+        setMedications(storageService.getMedications(ctx, targetPatient.id));
+        setAllMedications(
+          storageService.getMedications(ctx, targetPatient.id, { includeDeleted: true })
+        );
+        setRecords(storageService.getRecords(ctx, targetPatient.id));
+        setAppointments(storageService.getAppointments(ctx, targetPatient.id));
+        setPrescriptions(storageService.getPrescriptions(ctx, targetPatient.id));
+        setAlarmPrefs(storageService.getAlarmPreferences(ctx, targetPatient.id));
+        if (currentSession?.role === 'idoso') {
+          setAccessibility(storageService.getAccessibility(targetPatient.id));
+        }
+      } catch {
+        setMedications([]);
+        setAllMedications([]);
+        setRecords([]);
+        setAppointments([]);
+        setPrescriptions([]);
+        setAlarmPrefs(DEFAULT_ALARM_PREFS);
+        if (currentSession?.role === 'idoso') {
+          setAccessibility({ ...DEFAULT_ACCESSIBILITY });
+        }
+      }
+    },
+    []
+  );
+
+  const loadScopedDataForSession = useCallback(
+    (currentSession: AuthSession | null) => {
+      const ctx = getAccessContextFromSession(currentSession);
+      if (!ctx) {
+        clearScopedState();
+        return;
+      }
+
+      try {
+        const scopedPatients = storageService.getPatients(ctx);
+        const scopedActive = storageService.getActivePatient(ctx);
+        setPatients(scopedPatients);
+        setActivePatient(scopedActive);
+        if (currentSession?.role === 'responsavel') {
+          setAccessibility(storageService.getUserAccessibility(currentSession.userId));
+        }
+        syncPatientDetails(currentSession, scopedActive);
+      } catch {
+        clearScopedState();
+      }
+    },
+    [clearScopedState, syncPatientDetails]
+  );
+
+  // Listen for QR tokens opened via hash navigation while app is already mounted
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleHashChange = () => {
+      const token = extractQrTokenFromLocation(window.location.search, window.location.hash);
+      if (token !== null) {
+        const cleaned = stripQrTokenFromUrl(window.location.href);
+        window.history.replaceState({}, document.title, cleaned);
+        setSession(null);
+        clearScopedState();
+        setQrAuthError(null);
+        setIsValidatingQr(true);
+        setAuthStep('idoso-login');
+        setPendingQrToken(token);
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [clearScopedState]);
+
+  // Validate pending QR token BEFORE releasing any patient information
+  useEffect(() => {
+    if (pendingQrToken === null) return;
+    let cancelled = false;
+    const tokenToValidate = pendingQrToken;
+
+    setIsValidatingQr(true);
+    setQrAuthError(null);
+    setAuthStep('idoso-login');
+    clearScopedState();
+
+    storageService.loginIdosoByQrToken(tokenToValidate).then((result) => {
+      if (cancelled) return;
+      setPendingQrToken(null);
+      setIsValidatingQr(false);
+      if (result.ok) {
+        setQrAuthError(null);
+        setSession(result.session);
+        setIdosoTab('inicio');
+        setAuthStep('authenticated');
+      } else {
+        setSession(null);
+        setQrAuthError(result.error);
+        setAuthStep('idoso-login');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingQrToken, clearScopedState]);
+
+  // Sync scoped data whenever authenticated session changes
+  useEffect(() => {
+    if (authStep === 'authenticated' && session) {
+      loadScopedDataForSession(session);
+    }
+  }, [authStep, session, loadScopedDataForSession]);
+
+  const effectiveAccessibility =
+    authStep === 'authenticated' && session ? accessibility : DEFAULT_ACCESSIBILITY;
+
+  // Apply active profile's text size preference to the document root; always revert to default when logged out
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.coramTextSize = effectiveAccessibility.textSize;
+  }, [effectiveAccessibility.textSize]);
+
   // Handle Splash Screen completion
   const handleSplashComplete = () => {
-    const saved = storageService.getSession();
-    if (saved) {
-      setSession(saved);
-      if (saved.patientId) {
-        const p = patients.find((pat) => pat.id === saved.patientId) || activePatient;
-        setActivePatient(p);
-      }
+    if (pendingQrToken !== null) {
+      setAuthStep('idoso-login');
+      return;
+    }
+    const restored = storageService.restoreSession();
+    if (restored) {
+      setSession(restored);
       setAuthStep('authenticated');
     } else {
+      setSession(null);
+      clearScopedState();
       setAuthStep('welcome');
     }
   };
-
-  // Synchronize active patient medications and records
-  useEffect(() => {
-    setMedications(storageService.getMedications(activePatient.id));
-    setRecords(storageService.getRecords(activePatient.id));
-    setAppointments(storageService.getAppointments(activePatient.id));
-    setPrescriptions(storageService.getPrescriptions(activePatient.id));
-  }, [activePatient]);
 
   // Auth Handlers
   const handleSelectRole = (role: 'responsavel' | 'idoso') => {
@@ -140,35 +336,28 @@ export default function App() {
     }
   };
 
-  const handleIdosoLoginSuccess = (patient: Patient) => {
-    setActivePatient(patient);
-    setSession({
-      role: 'idoso',
-      patientId: patient.id,
-      patientName: patient.name,
-    });
-    setAuthStep('authenticated');
+  const handleIdosoLoginSuccess = (newSession: AuthSession) => {
+    setSession(newSession);
     setIdosoTab('inicio');
+    setAuthStep('authenticated');
   };
 
-  const handleResponsavelLoginSuccess = () => {
-    const currentSession = storageService.getSession() || {
-      role: 'responsavel',
-      userName: 'Enf. Mateus',
-      isProfessional: true,
-    };
-    setSession(currentSession);
-    setAuthStep('authenticated');
+  const handleResponsavelLoginSuccess = (newSession: AuthSession) => {
+    setSession(newSession);
     setResponsavelTab('inicio');
     setResponsavelView('dashboard');
+    setAuthStep('authenticated');
   };
 
   const handleLogout = () => {
+    // Clears ONLY the active session; preserves all persisted accounts and records
     storageService.clearSession();
     setSession(null);
-    setShowAccessibilityModal(false);
+    clearScopedState();
     setAuthStep('welcome');
+    setResponsavelTab('inicio');
     setResponsavelView('dashboard');
+    setIdosoTab('inicio');
   };
 
   // Idoso Dose Confirmation
@@ -177,9 +366,11 @@ export default function App() {
   };
 
   const handleConfirmDose = () => {
-    if (!confirmingMed) return;
-    const record = storageService.confirmDose(confirmingMed.id, activePatient.id);
-    setRecords(storageService.getRecords(activePatient.id));
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx || !confirmingMed || !activePatient) return;
+
+    const record = storageService.confirmDose(ctx, confirmingMed.id, activePatient.id);
+    setRecords(storageService.getRecords(ctx, activePatient.id));
     setConfirmedRecord(record);
     setConfirmingMed(null);
     setShowSuccessModal(true);
@@ -187,61 +378,203 @@ export default function App() {
 
   const handleSnoozeDose = () => {
     setConfirmingMed(null);
-    alert('Lembrete adiado em 10 minutos.');
+    setToastNotice('Lembrete adiado em 10 minutos.');
+    setTimeout(() => setToastNotice(null), 3500);
   };
 
-  // Responsavel Patient and Medication Actions
-  const handleSelectAccompaniedPatient = (p: Patient) => {
-    setActivePatient(p);
-    storageService.setActivePatientId(p.id);
+  // Responsável Patient and Medication Actions
+  const handleSelectAccompaniedPatient = (patient: Patient) => {
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx) return;
+
+    const selected = storageService.setActivePatient(ctx, patient.id);
+    setActivePatient(selected);
+    syncPatientDetails(session, selected);
     setResponsavelView('dashboard');
   };
 
-  const handleSaveAccompaniedPatient = (newPatData: Omit<Patient, 'id'>) => {
-    const saved = storageService.savePatient(newPatData);
-    setPatients(storageService.getPatients());
-    setActivePatient(saved);
+  const handleSaveAccompaniedPatient = (patientData: PatientSaveInput) => {
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx) return;
+
+    const isEditing = Boolean(patientData.id);
+    const saved = storageService.savePatient(ctx, patientData);
+    setPatients(storageService.getPatients(ctx));
+    if (!isEditing) {
+      setActivePatient(saved);
+      syncPatientDetails(session, saved);
+    } else if (activePatient?.id === saved.id) {
+      setActivePatient(saved);
+    }
   };
 
-  const handleSaveMedication = (medData: Omit<Medication, 'id'> & { id?: string }) => {
-    storageService.saveMedication(medData);
-    setMedications(storageService.getMedications(activePatient.id));
+  const handleDeleteAccompaniedPatient = (patient: Patient) => {
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx) return;
+
+    storageService.deletePatient(ctx, patient.id);
+    const nextPatients = storageService.getPatients(ctx);
+    const nextActive = storageService.getActivePatient(ctx);
+    setPatients(nextPatients);
+    setActivePatient(nextActive);
+    syncPatientDetails(session, nextActive);
+    if (selectedMed?.patientId === patient.id) {
+      setSelectedMed(null);
+    }
+    if (editingMed?.patientId === patient.id) {
+      setEditingMed(null);
+    }
+  };
+
+  const handleGeneratePatientQr = async (
+    patientId: string,
+    ttlHours: number
+  ): Promise<GeneratedQrTokenResult | null> => {
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx || typeof window === 'undefined') return null;
+
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    return storageService.generatePatientQrToken(ctx, patientId, baseUrl, ttlHours);
+  };
+
+  const handleRevokePatientQr = (patientId: string) => {
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx) return;
+    storageService.revokePatientQrTokens(ctx, patientId);
+  };
+
+  const handleGetPatientQrStatus = (patientId: string): QrTokenStatus => {
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx) return { active: false };
+    try {
+      return storageService.getActivePatientQrStatus(ctx, patientId);
+    } catch {
+      return { active: false };
+    }
+  };
+
+  const handleSaveMedication = (
+    medData: Omit<Medication, 'id'> & { id?: string }
+  ): { ok: true } | { ok: false; error: string } => {
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx || !activePatient) {
+      return { ok: false, error: 'Selecione um paciente ativo antes de salvar.' };
+    }
+
+    try {
+      const saved = storageService.saveMedication(ctx, {
+        ...medData,
+        patientId: activePatient.id,
+      });
+      setMedications(storageService.getMedications(ctx, activePatient.id));
+      setAllMedications(
+        storageService.getMedications(ctx, activePatient.id, { includeDeleted: true })
+      );
+      if (selectedMed && selectedMed.id === saved.id) {
+        setSelectedMed(saved);
+      }
+      setEditingMed(null);
+      setResponsavelView('medicamentos');
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Não foi possível salvar o medicamento. Verifique os dados e tente novamente.',
+      };
+    }
+  };
+
+  const handleDeleteMedication = (med: Medication) => {
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx || !activePatient) return;
+
+    storageService.deleteMedication(ctx, med.id);
+    setMedications(storageService.getMedications(ctx, activePatient.id));
+    setAllMedications(
+      storageService.getMedications(ctx, activePatient.id, { includeDeleted: true })
+    );
+    if (selectedMed?.id === med.id) {
+      setSelectedMed(null);
+    }
+    if (editingMed?.id === med.id) {
+      setEditingMed(null);
+    }
     setResponsavelView('medicamentos');
+    setResponsavelNotice(
+      `"${med.name}" foi excluído da rotina. O histórico de registros foi preservado.`
+    );
+    setTimeout(() => setResponsavelNotice(null), 5000);
   };
 
   const handleSaveScheduleTimes = (times: string[]) => {
-    if (selectedMed) {
-      storageService.saveMedication({
-        ...selectedMed,
-        scheduleTimes: times,
-      });
-      setMedications(storageService.getMedications(activePatient.id));
-    }
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx || !activePatient || !selectedMed) return;
+
+    const updated = storageService.saveMedication(ctx, {
+      ...selectedMed,
+      scheduleTimes: times,
+      shift: classifyShift(times[0] || '08:00'),
+    });
+    setSelectedMed(updated);
+    setMedications(storageService.getMedications(ctx, activePatient.id));
+    setAllMedications(
+      storageService.getMedications(ctx, activePatient.id, { includeDeleted: true })
+    );
+  };
+
+  const handleToggleMedicationActive = (medId: string) => {
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx || !activePatient) return;
+
+    storageService.toggleMedicationActive(ctx, medId);
+    setMedications(storageService.getMedications(ctx, activePatient.id));
+    setAllMedications(
+      storageService.getMedications(ctx, activePatient.id, { includeDeleted: true })
+    );
+  };
+
+  const handleUpdateAlarmPrefs = (nextPrefs: AlarmPreferences) => {
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx || !activePatient) return;
+
+    const saved = storageService.saveAlarmPreferences(ctx, activePatient.id, nextPrefs);
+    setAlarmPrefs(saved);
   };
 
   const handleToggleHistoryRecord = (recordId: string) => {
-    const all = storageService.getRecords();
-    const target = all.find((r) => r.id === recordId);
-    if (target) {
-      target.status = target.status === 'confirmed' ? 'pending' : 'confirmed';
-      if (target.status === 'confirmed') {
-        const timeFormatted = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-        target.confirmedAt = timeFormatted;
-        target.confirmedDateLabel = `Hoje às ${timeFormatted}`;
-      } else {
-        target.confirmedAt = undefined;
-      }
-      localStorage.setItem('coram_dose_records', JSON.stringify(all));
-      setRecords(storageService.getRecords(activePatient.id));
-    }
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx || !activePatient) return;
+
+    storageService.toggleDoseRecordStatus(ctx, recordId);
+    setRecords(storageService.getRecords(ctx, activePatient.id));
   };
 
   const handleAddAppointment = (appData: Omit<Appointment, 'id'>) => {
-    storageService.saveAppointment(appData);
-    setAppointments(storageService.getAppointments(activePatient.id));
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx || !activePatient) return;
+
+    storageService.saveAppointment(ctx, {
+      ...appData,
+      patientId: activePatient.id,
+    });
+    setAppointments(storageService.getAppointments(ctx, activePatient.id));
   };
 
-  // Responsavel Tab switching
+  const handleSavePrescription = (prescData: Omit<PrescriptionRef, 'id'>) => {
+    const ctx = getAccessContextFromSession(session);
+    if (!ctx || !activePatient) return;
+
+    storageService.savePrescription(ctx, {
+      ...prescData,
+      patientId: activePatient.id,
+    });
+    setPrescriptions(storageService.getPrescriptions(ctx, activePatient.id));
+  };
+
+  // Responsável Tab switching
   const handleResponsavelTabChange = (tab: ResponsavelTab) => {
     setResponsavelTab(tab);
     if (tab === 'inicio') setResponsavelView('dashboard');
@@ -250,102 +583,144 @@ export default function App() {
     if (tab === 'perfil') setResponsavelView('perfil');
   };
 
-  // Calculate accessibility CSS classes
-  const textSizeClass =
-    accessibility.textSize === 'muito-grande'
-      ? 'text-lg'
-      : accessibility.textSize === 'grande'
-      ? 'text-base'
-      : 'text-sm';
+  const handleUpdateAccessibility = useCallback(
+    (nextSettings: AccessibilitySettings) => {
+      if (session?.role === 'idoso' && activePatient) {
+        const saved = storageService.saveAccessibility(nextSettings, activePatient.id);
+        setAccessibility(saved);
+        return;
+      }
+      if (session?.role === 'responsavel' && session.userId) {
+        const saved = storageService.saveUserAccessibility(session.userId, nextSettings);
+        setAccessibility(saved);
+      }
+    },
+    [session?.role, session?.userId, activePatient]
+  );
 
-  const contrastClass = accessibility.highContrast ? 'contrast-125 saturate-150 font-medium' : '';
+  const contrastClass = effectiveAccessibility.highContrast
+    ? 'contrast-125 saturate-150 font-medium'
+    : '';
+
+  const confirmedMedicationForModal =
+    medications.find((m) => m.id === confirmedRecord?.medicationId) || medications[0] || null;
 
   return (
-    <div className={`min-h-screen bg-[#F8FAF9] text-[#112A24] ${textSizeClass} ${contrastClass}`}>
+    <div className="min-h-screen bg-[#F8FAF9] text-[#112A24]">
       {/* 1. Splash Screen */}
       {authStep === 'splash' && <SplashScreen onComplete={handleSplashComplete} />}
 
       {/* 2. Welcome Mode Selection */}
       {authStep === 'welcome' && (
-        <WelcomeView onSelectRole={handleSelectRole} />
+        <div key="auth-welcome" className="coram-view-enter">
+          <WelcomeView onSelectRole={handleSelectRole} />
+        </div>
       )}
 
-      {/* 3. Idoso 6-Digit Code Login */}
+      {/* 3. Idoso 6-Digit Code Login (and QR Code token validation fallback) */}
       {authStep === 'idoso-login' && (
-        <IdosoLoginView
-          onBack={() => setAuthStep('welcome')}
-          onSuccess={handleIdosoLoginSuccess}
-        />
+        <div key="auth-idoso-login" className="coram-view-enter">
+          <IdosoLoginView
+            onBack={() => {
+              setQrAuthError(null);
+              setAuthStep('welcome');
+            }}
+            onSuccess={handleIdosoLoginSuccess}
+            isValidatingQr={isValidatingQr}
+            qrError={qrAuthError}
+            onClearQrError={() => setQrAuthError(null)}
+          />
+        </div>
       )}
 
       {/* 4. Responsavel Login */}
       {authStep === 'responsavel-login' && (
-        <ResponsavelLoginView
-          onBack={() => setAuthStep('welcome')}
-          onSuccess={handleResponsavelLoginSuccess}
-          onGoToRegister={() => setAuthStep('responsavel-register')}
-        />
+        <div key="auth-responsavel-login" className="coram-view-enter">
+          <ResponsavelLoginView
+            onBack={() => setAuthStep('welcome')}
+            onSuccess={handleResponsavelLoginSuccess}
+            onGoToRegister={() => setAuthStep('responsavel-register')}
+          />
+        </div>
       )}
 
       {/* 5. Responsavel Register Wizard */}
       {authStep === 'responsavel-register' && (
-        <ResponsavelRegisterView
-          onBack={() => setAuthStep('responsavel-login')}
-          onSuccess={handleResponsavelLoginSuccess}
-        />
+        <div key="auth-responsavel-register" className="coram-view-enter">
+          <ResponsavelRegisterView
+            onBack={() => setAuthStep('responsavel-login')}
+            onSuccess={handleResponsavelLoginSuccess}
+          />
+        </div>
       )}
 
       {/* 6. Authenticated: IDOSO Interface */}
-      {authStep === 'authenticated' && session?.role === 'idoso' && (
-        <div className="mx-auto min-h-screen max-w-md bg-white shadow-xl relative flex flex-col justify-between">
+      {authStep === 'authenticated' && session?.role === 'idoso' && activePatient && (
+        <div className="min-h-screen w-full relative flex flex-col justify-between overflow-x-clip">
           <IdosoHeader
             onOpenSOS={() => setShowSOSModal(true)}
             onOpenAccessibility={() => setShowAccessibilityModal(true)}
+            highContrast={effectiveAccessibility.highContrast}
           />
 
-          <main className="flex-1">
-            {idosoTab === 'inicio' && (
-              <IdosoHomeView
-                patient={activePatient}
-                medications={medications}
-                records={records}
-                onTriggerConfirmation={handleTriggerConfirmation}
-                onCallCaregiver={() => setIdosoTab('cuidador')}
-              />
-            )}
+          {toastNotice && (
+            <div className={`mx-auto w-full max-w-3xl px-4 sm:px-6 lg:px-8 mt-3 ${contrastClass}`}>
+              <div className="p-3 rounded-2xl bg-[#EAF3F0] border border-[#175246]/30 text-xs font-bold text-[#175246] text-center">
+                {toastNotice}
+              </div>
+            </div>
+          )}
 
-            {idosoTab === 'remedios' && (
-              <IdosoRemediosView
-                medications={medications}
-                onOpenCuidador={() => setIdosoTab('cuidador')}
-              />
-            )}
+          <main className={`flex-1 pb-6 ${contrastClass}`}>
+            <div key={idosoTab} className="coram-view-enter">
+              {idosoTab === 'inicio' && (
+                <IdosoHomeView
+                  patient={activePatient}
+                  medications={medications}
+                  records={records}
+                  onTriggerConfirmation={handleTriggerConfirmation}
+                  onCallCaregiver={() => setIdosoTab('cuidador')}
+                />
+              )}
 
-            {idosoTab === 'rotina' && (
-              <IdosoRotinaView
-                patient={activePatient}
-                medications={medications}
-                records={records}
-                onTriggerConfirmation={handleTriggerConfirmation}
-                onCallCaregiver={() => setIdosoTab('cuidador')}
-              />
-            )}
+              {idosoTab === 'remedios' && (
+                <IdosoRemediosView
+                  medications={medications}
+                  onOpenCuidador={() => setIdosoTab('cuidador')}
+                />
+              )}
 
-            {idosoTab === 'cuidador' && (
-              <IdosoCuidadorView
-                patient={activePatient}
-                onOpenSOSModal={() => setShowSOSModal(true)}
-              />
-            )}
+              {idosoTab === 'rotina' && (
+                <IdosoRotinaView
+                  patient={activePatient}
+                  medications={medications}
+                  records={records}
+                  onTriggerConfirmation={handleTriggerConfirmation}
+                  onCallCaregiver={() => setIdosoTab('cuidador')}
+                />
+              )}
+
+              {idosoTab === 'cuidador' && (
+                <IdosoCuidadorView
+                  patient={activePatient}
+                  onOpenSOSModal={() => setShowSOSModal(true)}
+                />
+              )}
+            </div>
           </main>
 
-          <IdosoBottomNav activeTab={idosoTab} onChangeTab={setIdosoTab} />
+          <IdosoBottomNav
+            activeTab={idosoTab}
+            onChangeTab={setIdosoTab}
+            highContrast={effectiveAccessibility.highContrast}
+          />
 
           {/* Idoso Active Reminder Confirmation Modal */}
           {confirmingMed && (
             <IdosoConfirmModal
               medication={confirmingMed}
               patient={activePatient}
+              highContrast={effectiveAccessibility.highContrast}
               onConfirm={handleConfirmDose}
               onSnooze={handleSnoozeDose}
               onClose={() => setConfirmingMed(null)}
@@ -353,27 +728,31 @@ export default function App() {
           )}
 
           {/* Idoso Success Confirmation Celebration Modal */}
-          {showSuccessModal && confirmingMed === null && (
-            <IdosoSuccessModal
-              medication={
-                medications.find((m) => m.id === confirmedRecord?.medicationId) || medications[0]
-              }
-              patient={activePatient}
-              record={confirmedRecord || records[0]}
-              onClose={() => setShowSuccessModal(false)}
-              onViewDetails={() => {
-                setShowSuccessModal(false);
-                setIdosoTab('remedios');
-              }}
-            />
-          )}
+          {showSuccessModal &&
+            confirmingMed === null &&
+            confirmedMedicationForModal &&
+            confirmedRecord && (
+              <IdosoSuccessModal
+                medication={confirmedMedicationForModal}
+                patient={activePatient}
+                record={confirmedRecord}
+                medications={medications}
+                records={records}
+                highContrast={effectiveAccessibility.highContrast}
+                onClose={() => setShowSuccessModal(false)}
+                onViewDetails={() => {
+                  setShowSuccessModal(false);
+                  setIdosoTab('remedios');
+                }}
+              />
+            )}
 
           {/* Idoso Accessibility & Profile Modal */}
           {showAccessibilityModal && (
             <IdosoAccessibilityModal
               patient={activePatient}
               settings={accessibility}
-              onUpdateSettings={setAccessibility}
+              onUpdateSettings={handleUpdateAccessibility}
               onLogout={handleLogout}
               onClose={() => setShowAccessibilityModal(false)}
             />
@@ -383,6 +762,7 @@ export default function App() {
           {showSOSModal && (
             <IdosoSOSModal
               patient={activePatient}
+              highContrast={effectiveAccessibility.highContrast}
               onClose={() => setShowSOSModal(false)}
             />
           )}
@@ -391,16 +771,22 @@ export default function App() {
 
       {/* 7. Authenticated: RESPONSÁVEL / PROFISSIONAL Interface */}
       {authStep === 'authenticated' && session?.role === 'responsavel' && (
-        <div className="mx-auto min-h-screen max-w-md bg-white shadow-xl relative flex flex-col justify-between">
-          <ResponsavelHeader onOpenProfile={() => setResponsavelView('perfil')} />
+        <div className="min-h-screen w-full relative flex flex-col justify-between overflow-x-clip">
+          {responsavelView === 'dashboard' && (
+            <ResponsavelHeader onOpenProfile={() => setResponsavelView('perfil')} />
+          )}
 
           <main className="flex-1">
+            <div key={responsavelView} className="coram-view-enter">
             {responsavelView === 'dashboard' && (
               <ResponsavelDashboardView
-                userName={session.userName || 'Enf. Mateus'}
+                userName={session.userName || 'Responsável'}
+                patientsCount={patients.length}
                 activePatient={activePatient}
                 medications={medications}
+                records={records}
                 appointments={appointments}
+                onToggleMedicationActive={handleToggleMedicationActive}
                 onOpenPacientes={() => setResponsavelView('pacientes')}
                 onOpenMedicamentos={() => setResponsavelView('medicamentos')}
                 onOpenAddMedicamento={() => {
@@ -421,8 +807,13 @@ export default function App() {
               <ResponsavelPacientesView
                 patients={patients}
                 activePatient={activePatient}
+                caregiverDefaultName={session.userName || 'Responsável'}
                 onSelectPatient={handleSelectAccompaniedPatient}
                 onSavePatient={handleSaveAccompaniedPatient}
+                onDeletePatient={handleDeleteAccompaniedPatient}
+                onGeneratePatientQr={handleGeneratePatientQr}
+                onRevokePatientQr={handleRevokePatientQr}
+                getPatientQrStatus={handleGetPatientQrStatus}
                 onOpenMedicamentos={() => setResponsavelView('medicamentos')}
                 onOpenHistorico={() => setResponsavelView('historico')}
                 onBack={() => setResponsavelView('dashboard')}
@@ -434,14 +825,17 @@ export default function App() {
                 patient={activePatient}
                 medications={medications}
                 records={records}
+                statusMessage={responsavelNotice}
                 onOpenDetalhe={(med) => {
                   setSelectedMed(med);
                   setResponsavelView('medicamento-detalhe');
                 }}
+                onDeleteMedication={handleDeleteMedication}
                 onOpenAdd={() => {
                   setEditingMed(null);
                   setResponsavelView('medicamento-form');
                 }}
+                onOpenPacientes={() => setResponsavelView('pacientes')}
                 onOpenReceituario={() => setResponsavelView('receituario')}
                 onOpenHistorico={() => setResponsavelView('historico')}
                 onBack={() => setResponsavelView('dashboard')}
@@ -451,11 +845,12 @@ export default function App() {
             {responsavelView === 'medicamento-detalhe' && selectedMed && (
               <ResponsavelMedicamentoDetalhe
                 medication={selectedMed}
-                record={records.find((r) => r.medicationId === selectedMed.id)}
+                record={records.find((r) => r.medicationId === selectedMed.id && r.status === 'confirmed')}
                 onEdit={() => {
                   setEditingMed(selectedMed);
                   setResponsavelView('medicamento-form');
                 }}
+                onDelete={handleDeleteMedication}
                 onOpenFrequencia={() => setResponsavelView('frequencia-horarios')}
                 onOpenReceita={() => setResponsavelView('receituario')}
                 onOpenHistorico={() => setResponsavelView('historico')}
@@ -463,11 +858,11 @@ export default function App() {
               />
             )}
 
-            {responsavelView === 'medicamento-form' && (
+            {responsavelView === 'medicamento-form' && activePatient && (
               <ResponsavelMedicamentoForm
                 initialMedication={editingMed}
                 patient={activePatient}
-                userName={session.userName || 'Enf. Mateus'}
+                userName={session.userName || 'Responsável'}
                 onSave={handleSaveMedication}
                 onCancel={() => setResponsavelView('medicamentos')}
               />
@@ -485,10 +880,15 @@ export default function App() {
               <ResponsavelAlarmesView
                 patient={activePatient}
                 medications={medications}
+                records={records}
+                alarmPrefs={alarmPrefs}
+                onToggleMedicationActive={handleToggleMedicationActive}
+                onUpdateAlarmPrefs={handleUpdateAlarmPrefs}
                 onEditMedication={(med) => {
                   setEditingMed(med);
                   setResponsavelView('medicamento-form');
                 }}
+                onOpenPacientes={() => setResponsavelView('pacientes')}
                 onBack={() => setResponsavelView('dashboard')}
               />
             )}
@@ -497,6 +897,8 @@ export default function App() {
               <ResponsavelReceituarioView
                 patient={activePatient}
                 prescriptions={prescriptions}
+                onSavePrescription={handleSavePrescription}
+                onOpenPacientes={() => setResponsavelView('pacientes')}
                 onBack={() => setResponsavelView('medicamentos')}
               />
             )}
@@ -506,6 +908,7 @@ export default function App() {
                 patient={activePatient}
                 appointments={appointments}
                 onAddAppointment={handleAddAppointment}
+                onOpenPacientes={() => setResponsavelView('pacientes')}
                 onBack={() => setResponsavelView('dashboard')}
               />
             )}
@@ -514,20 +917,24 @@ export default function App() {
               <ResponsavelHistoricoView
                 patient={activePatient}
                 records={records}
-                medications={medications}
+                medications={allMedications}
                 onToggleStatus={handleToggleHistoryRecord}
+                onOpenPacientes={() => setResponsavelView('pacientes')}
                 onBack={() => setResponsavelView('dashboard')}
               />
             )}
 
             {responsavelView === 'perfil' && (
               <ResponsavelPerfilView
-                userName={session.userName || 'Enf. Mateus'}
+                userName={session.userName || 'Responsável'}
                 userEmail={session.userEmail}
+                accessibility={accessibility}
+                onUpdateAccessibility={handleUpdateAccessibility}
                 onLogout={handleLogout}
                 onBack={() => setResponsavelView('dashboard')}
               />
             )}
+            </div>
           </main>
 
           <ResponsavelBottomNav

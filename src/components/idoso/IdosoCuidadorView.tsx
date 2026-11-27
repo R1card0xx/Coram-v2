@@ -24,7 +24,7 @@ export const IdosoCuidadorView: React.FC<IdosoCuidadorViewProps> = ({
   };
 
   return (
-    <div className="space-y-6 pb-24 pt-3 px-4">
+    <div className="w-full md:max-w-4xl lg:max-w-5xl mx-auto space-y-6 pb-24 lg:pb-32 pt-4 sm:pt-5 md:pt-6 px-4 sm:px-6 md:px-8 lg:px-10">
       {/* Header */}
       <div>
         <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-bold mb-2">
@@ -46,6 +46,7 @@ export const IdosoCuidadorView: React.FC<IdosoCuidadorViewProps> = ({
         </div>
       )}
 
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start">
       {/* Main Caregiver Card */}
       <div className="rounded-3xl border border-gray-200 bg-white p-5 shadow-xs space-y-4">
         <div className="text-center">
@@ -73,15 +74,22 @@ export const IdosoCuidadorView: React.FC<IdosoCuidadorViewProps> = ({
         {/* Action Buttons */}
         <div className="space-y-2.5 pt-2">
           <button
-            onClick={() => handleCall('Cláudia', patient.caregiverPhone || '(11) 98765-4321')}
+            onClick={() =>
+              handleCall(
+                patient.caregiverName || 'Responsável',
+                patient.caregiverPhone || 'Telefone não cadastrado'
+              )
+            }
             className="w-full py-4 rounded-2xl bg-[#175246] text-white font-black text-base flex items-center justify-center gap-2 hover:bg-[#124238] active:scale-[0.98] transition-all shadow-md cursor-pointer"
           >
             <Phone className="h-5 w-5" />
-            <span>LIGAR PARA CLÁUDIA</span>
+            <span>
+              LIGAR PARA {(patient.caregiverName || 'RESPONSÁVEL').split(' ')[0].toUpperCase()}
+            </span>
           </button>
 
           <button
-            onClick={() => handleWhatsApp('Cláudia')}
+            onClick={() => handleWhatsApp(patient.caregiverName || 'Responsável')}
             className="w-full py-3.5 rounded-2xl bg-[#EAF3F0] text-[#175246] font-bold text-sm flex items-center justify-center gap-2 hover:bg-[#DCEBE6] active:scale-[0.98] transition-all cursor-pointer"
           >
             <MessageCircle className="h-5 w-5 text-emerald-700" />
@@ -92,7 +100,7 @@ export const IdosoCuidadorView: React.FC<IdosoCuidadorViewProps> = ({
         <div className="rounded-xl bg-gray-50 p-3 border border-gray-100 flex items-start gap-2.5 text-xs text-gray-600">
           <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
           <p>
-            A Cláudia recebe uma notificação no celular dela toda vez que você aperta o botão <strong>"JÁ TOMEI"</strong> nos remédios.
+            {patient.caregiverName || 'Seu responsável'} pode acompanhar cada confirmação registrada quando você aperta o botão <strong>"JÁ TOMEI"</strong> nos remédios.
           </p>
         </div>
       </div>
@@ -111,20 +119,23 @@ export const IdosoCuidadorView: React.FC<IdosoCuidadorViewProps> = ({
             />
           </div>
           <h3 className="text-base font-black text-[#112A24] mt-2">
-            {patient.doctorName || 'Dr. Fernando (Médico Geriatra)'}
+            {patient.doctorName || 'Médico de acompanhamento'}
           </h3>
           <p className="text-xs text-gray-500 mt-0.5">
-            {patient.clinicInfo || 'Consultório Dra. Saúde • Seg a Sex 08h-18h'}
+            {patient.clinicInfo || 'Contato cadastrado pelo seu responsável'}
           </p>
         </div>
 
         <button
-          onClick={() => handleCall('Consultório', patient.doctorPhone || '(11) 3456-7890')}
+          onClick={() =>
+            handleCall('Consultório', patient.doctorPhone || 'Telefone não cadastrado')
+          }
           className="w-full py-3 rounded-xl bg-white border-2 border-[#175246] text-[#175246] font-bold text-sm flex items-center justify-center gap-2 hover:bg-[#EAF3F0] active:scale-[0.98] transition-all cursor-pointer"
         >
           <Stethoscope className="h-4 w-4" />
           <span>Ligar para o Consultório</span>
         </button>
+      </div>
       </div>
 
       {/* SOS Immediate Emergency Card */}
@@ -136,7 +147,7 @@ export const IdosoCuidadorView: React.FC<IdosoCuidadorViewProps> = ({
           </h4>
         </div>
         <p className="text-xs text-gray-700 leading-relaxed font-normal">
-          Aperte este botão se não estiver se sentindo bem. Vamos avisar a Cláudia e enviar sua localização agora mesmo.
+          Aperte este botão se não estiver se sentindo bem para acionar ajuda rápida com {(patient.caregiverName || 'seu responsável').split(' ')[0]}.
         </p>
 
         <button

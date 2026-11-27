@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
 import { ArrowLeft, AlertCircle } from 'lucide-react';
 import { storageService } from '../../services/storage';
+import { AuthSession } from '../../types';
+import { resolveBrazilianUfCode } from '../../utils/uf';
+import { UfCombobox } from './UfCombobox';
 
 interface ResponsavelRegisterViewProps {
   onBack: () => void;
-  onSuccess: () => void;
+  onSuccess: (session: AuthSession) => void;
 }
 
 export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = ({
@@ -13,19 +16,20 @@ export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = (
 }) => {
   const [profileType, setProfileType] = useState<'responsavel' | 'profissional'>('responsavel');
   const [step, setStep] = useState<number>(1);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Form states
-  const [relationship, setRelationship] = useState('Familiar / Filho(a)');
+  // Form states (empty by default — no pre-filled credentials or personal data)
+  const [relationship, setRelationship] = useState('');
   
   // Professional data
-  const [profession, setProfession] = useState('Enfermeiro(a)');
-  const [council, setCouncil] = useState('COREN');
+  const [profession, setProfession] = useState('');
+  const [council, setCouncil] = useState('');
   const [councilNumber, setCouncilNumber] = useState('');
-  const [councilUF, setCouncilUF] = useState('SP');
+  const [councilUF, setCouncilUF] = useState('');
   const [workplace, setWorkplace] = useState('');
   const [city, setCity] = useState('');
-  const [stateUF, setStateUF] = useState('SP');
-  const [workHours, setWorkHours] = useState('08h às 18h');
+  const [stateUF, setStateUF] = useState('');
+  const [workHours, setWorkHours] = useState('');
 
   // Personal data
   const [name, setName] = useState('');
@@ -36,7 +40,7 @@ export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = (
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const handleNext = (e: React.FormEvent) => {
+  const handleNext = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
@@ -46,8 +50,7 @@ export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = (
       } else if (step === 2) {
         setStep(3); // Go to personal data
       } else {
-        // Submit
-        submitRegistration();
+        await submitRegistration();
       }
     } else {
       // Profissional
@@ -58,30 +61,51 @@ export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = (
       } else if (step === 3) {
         setStep(4); // Personal data
       } else {
-        submitRegistration();
+        await submitRegistration();
       }
     }
   };
 
-  const submitRegistration = () => {
+  const submitRegistration = async () => {
     if (!name.trim()) {
       setError('Por favor, informe seu nome completo.');
       return;
     }
-    if (!email.trim() || !password.trim()) {
+    if (!email.trim() || !password) {
       setError('Informe e-mail e senha para criar sua conta.');
       return;
     }
 
-    // Save session
-    storageService.saveSession({
-      role: 'responsavel',
-      userName: name.trim(),
-      userEmail: email.trim(),
-      isProfessional: profileType === 'profissional',
-    });
+    setIsSubmitting(true);
+    try {
+      const result = await storageService.registerResponsible({
+        role: profileType,
+        name,
+        email,
+        password,
+        relationship,
+        profession,
+        council,
+        councilNumber,
+        councilUF: resolveBrazilianUfCode(councilUF),
+        workplace,
+        city,
+        stateUF: resolveBrazilianUfCode(stateUF),
+        workHours,
+        cpf,
+        birthDate,
+        phone,
+      });
 
-    onSuccess();
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+
+      onSuccess(result.session);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleBackStep = () => {
@@ -93,11 +117,14 @@ export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = (
   };
 
   return (
-    <div className="relative min-h-screen w-full max-w-md mx-auto flex flex-col justify-between bg-white px-6 py-6 overflow-hidden select-none">
-      {/* Top right decorative circle */}
-      <div className="pointer-events-none absolute -top-20 -right-20 h-64 w-64 rounded-full border-[10px] border-[#185346]" />
+    <div className="relative min-h-screen w-full flex flex-col justify-between sm:justify-center bg-white overflow-x-hidden select-none">
+      {/* Decorative circles (existing elements, proportionally adapted to viewport edges) */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+        <div className="absolute -top-20 -right-20 h-64 w-64 sm:h-72 sm:w-72 sm:-top-28 sm:-right-28 md:h-96 md:w-96 md:-top-36 md:-right-36 lg:h-[440px] lg:w-[440px] lg:-top-44 lg:-right-44 xl:h-[500px] xl:w-[500px] xl:-top-52 xl:-right-52 [@media(max-height:520px)]:h-48 [@media(max-height:520px)]:w-48 [@media(max-height:520px)]:-top-20 [@media(max-height:520px)]:-right-20 rounded-full border-[10px] md:border-[12px] lg:border-[14px] border-[#185346]" />
+        <div className="absolute -bottom-24 -left-24 h-56 w-56 sm:h-64 sm:w-64 sm:-bottom-28 sm:-left-28 md:h-80 md:w-80 md:-bottom-32 md:-left-32 lg:h-[380px] lg:w-[380px] lg:-bottom-40 lg:-left-40 xl:h-[440px] xl:w-[440px] xl:-bottom-48 xl:-left-48 [@media(max-height:520px)]:h-44 [@media(max-height:520px)]:w-44 [@media(max-height:520px)]:-bottom-20 [@media(max-height:520px)]:-left-20 rounded-full border-[10px] md:border-[12px] lg:border-[14px] border-[#185346]" />
+      </div>
 
-      <div className="relative z-10">
+      <div className="relative z-10 w-full max-w-md sm:max-w-lg mx-auto px-6 py-6 sm:py-10 [@media(max-height:520px)]:py-4">
         {/* Back Button */}
         <button
           onClick={handleBackStep}
@@ -125,6 +152,7 @@ export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = (
         </p>
 
         <form onSubmit={handleNext} className="mt-6 space-y-4">
+          <div key={`${profileType}-${step}`} className="coram-view-enter relative z-20">
           {/* STEP 1: Escolha do perfil */}
           {step === 1 && (
             <div className="space-y-4">
@@ -218,14 +246,12 @@ export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = (
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">UF</label>
-                  <input
-                    type="text"
+                  <UfCombobox
+                    id="prof-council-uf"
+                    label="UF"
                     value={councilUF}
-                    onChange={(e) => setCouncilUF(e.target.value)}
+                    onChange={setCouncilUF}
                     placeholder="SP"
-                    maxLength={2}
-                    className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 text-sm uppercase focus:border-[#175246] focus:outline-none text-center"
                   />
                 </div>
               </div>
@@ -258,14 +284,12 @@ export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = (
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Estado (UF)</label>
-                  <input
-                    type="text"
+                  <UfCombobox
+                    id="prof-state-uf"
+                    label="Estado (UF)"
                     value={stateUF}
-                    onChange={(e) => setStateUF(e.target.value)}
+                    onChange={setStateUF}
                     placeholder="SP"
-                    maxLength={2}
-                    className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 text-sm uppercase focus:border-[#175246] focus:outline-none text-center"
                   />
                 </div>
               </div>
@@ -284,7 +308,7 @@ export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = (
 
           {/* FINAL STEP: Dados pessoais (Nome, CPF, Data Nasc, Número, E-mail, Senha) */}
           {((profileType === 'responsavel' && step === 3) || (profileType === 'profissional' && step === 4)) && (
-            <div className="space-y-3 max-h-[50vh] overflow-y-auto pr-1">
+            <div className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-[#185346] mb-1">Nome completo</label>
                 <input
@@ -342,14 +366,17 @@ export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = (
                 <input
                   type="password"
                   required
+                  autoComplete="new-password"
+                  minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Digite sua senha"
+                  placeholder="Mínimo de 6 caracteres"
                   className="w-full px-3.5 py-2.5 rounded-xl border-2 border-gray-200 text-sm focus:border-[#175246] focus:outline-none"
                 />
               </div>
             </div>
           )}
+          </div>
 
           {error && (
             <div className="flex items-center gap-2 p-3 bg-red-50 text-red-700 rounded-xl text-sm border border-red-200">
@@ -361,18 +388,19 @@ export const ResponsavelRegisterView: React.FC<ResponsavelRegisterViewProps> = (
           <div className="pt-4">
             <button
               type="submit"
-              className="w-full py-4 rounded-full bg-[#175246] text-white font-bold text-lg hover:bg-[#124238] active:scale-[0.98] transition-all shadow-md cursor-pointer"
+              disabled={isSubmitting}
+              className="w-full py-4 rounded-full bg-[#175246] text-white font-bold text-lg hover:bg-[#124238] active:scale-[0.98] transition-all shadow-md cursor-pointer disabled:opacity-60"
             >
-              {((profileType === 'responsavel' && step === 3) || (profileType === 'profissional' && step === 4))
+              {isSubmitting
+                ? 'Criando conta...'
+                : (profileType === 'responsavel' && step === 3) ||
+                  (profileType === 'profissional' && step === 4)
                 ? 'Concluir cadastro'
                 : 'Continuar'}
             </button>
           </div>
         </form>
       </div>
-
-      {/* Bottom decorative arc */}
-      <div className="pointer-events-none absolute -bottom-24 -left-24 h-56 w-56 rounded-full border-[10px] border-[#185346]" />
     </div>
   );
 };

@@ -7,34 +7,37 @@ interface WelcomeViewProps {
 
 export const WelcomeView: React.FC<WelcomeViewProps> = ({ onSelectRole }) => {
   return (
-    <div className="relative min-h-screen w-full max-w-md mx-auto flex flex-col justify-between bg-white px-6 py-8 overflow-hidden select-none">
-      {/* Top right decorative circle */}
-      <div className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full border-[10px] border-[#185346]" />
+    <div className="relative min-h-screen w-full flex flex-col justify-between sm:justify-center bg-white overflow-x-hidden select-none">
+      {/* Decorative circles (existing elements, proportionally adapted to viewport edges) */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+        <div className="absolute -top-24 -right-24 h-64 w-64 sm:h-72 sm:w-72 sm:-top-28 sm:-right-28 md:h-96 md:w-96 md:-top-36 md:-right-36 lg:h-[440px] lg:w-[440px] lg:-top-44 lg:-right-44 xl:h-[500px] xl:w-[500px] xl:-top-52 xl:-right-52 [@media(max-height:520px)]:h-48 [@media(max-height:520px)]:w-48 [@media(max-height:520px)]:-top-20 [@media(max-height:520px)]:-right-20 rounded-full border-[10px] md:border-[12px] lg:border-[14px] border-[#185346]" />
+        <div className="absolute -bottom-24 -left-24 h-56 w-56 sm:h-64 sm:w-64 sm:-bottom-28 sm:-left-28 md:h-80 md:w-80 md:-bottom-32 md:-left-32 lg:h-[380px] lg:w-[380px] lg:-bottom-40 lg:-left-40 xl:h-[440px] xl:w-[440px] xl:-bottom-48 xl:-left-48 [@media(max-height:520px)]:h-44 [@media(max-height:520px)]:w-44 [@media(max-height:520px)]:-bottom-20 [@media(max-height:520px)]:-left-20 rounded-full border-[10px] md:border-[12px] lg:border-[14px] border-[#185346]" />
+      </div>
 
       {/* Main Content */}
-      <div className="relative z-10 pt-8">
+      <div className="relative z-10 w-full max-w-md sm:max-w-lg md:max-w-xl mx-auto px-6 py-8 sm:py-12 pt-16 sm:pt-12 [@media(max-height:520px)]:py-4">
         {/* Logo */}
-        <div className="flex items-center gap-1.5 mb-10">
+        <div className="flex items-center gap-1.5 mb-8 sm:mb-10 [@media(max-height:520px)]:mb-3">
           <img
             src="/assets/aistudio/App-logo_83c67dbf.svg"
             alt="Coram+"
-            className="h-10 object-contain"
+            className="h-10 [@media(max-height:520px)]:h-8 object-contain"
           />
         </div>
 
         {/* Title */}
-        <h1 className="text-3xl font-extrabold tracking-tight text-[#112A24] leading-tight">
-          Bem-vindo ao <br />
+        <h1 className="text-3xl sm:text-4xl [@media(max-height:520px)]:text-2xl font-extrabold tracking-tight text-[#112A24] leading-tight">
+          Bem-vindo ao <br className="[@media(max-height:520px)]:hidden" />
           <span className="text-[#176B63]">Coram!</span>
         </h1>
 
-        <p className="mt-3 text-base text-gray-700 font-normal leading-relaxed">
+        <p className="mt-3 [@media(max-height:520px)]:mt-1.5 text-base [@media(max-height:520px)]:text-sm text-gray-700 font-normal leading-relaxed">
           Cuidado, autonomia e segurança na sua rotina.
         </p>
 
         {/* Mode Selector Section */}
-        <div className="mt-12">
-          <h2 className="text-center text-lg font-bold text-[#185346] mb-6">
+        <div className="mt-10 sm:mt-12 [@media(max-height:520px)]:mt-4">
+          <h2 className="text-center text-lg [@media(max-height:520px)]:text-base font-bold text-[#185346] mb-6 [@media(max-height:520px)]:mb-3">
             Como deseja acessar?
           </h2>
 
@@ -77,9 +80,6 @@ export const WelcomeView: React.FC<WelcomeViewProps> = ({ onSelectRole }) => {
           </div>
         </div>
       </div>
-
-      {/* Bottom decorative arc */}
-      <div className="pointer-events-none absolute -bottom-24 -left-24 h-56 w-56 rounded-full border-[10px] border-[#185346]" />
     </div>
   );
 };
